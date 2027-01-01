@@ -477,7 +477,7 @@ function updatePoolInfo() {
 let playSeq = 0;
 
 // Historial de lo que ha sonado en esta sesión, para el botón «Anterior».
-const history = []; // { song, mode, uri }
+const playHistory = []; // { song, mode, uri }
 let histPos = -1;
 
 function updatePrevButton() {
@@ -487,7 +487,7 @@ function updatePrevButton() {
 async function prevSong() {
   if (histPos <= 0) return;
   const seq = ++playSeq;
-  const entry = history[histPos - 1];
+  const entry = playHistory[histPos - 1];
   setStatus("Volviendo a la anterior…");
   await playUri(entry.uri);
   if (seq !== playSeq) return;
@@ -530,9 +530,9 @@ async function nextSong() {
 
     played.add(playedKey(mode, song));
     store.set(KEY.played, [...played]);
-    history.push({ song, mode, uri: found.uri });
-    if (history.length > 100) history.shift();
-    histPos = history.length - 1;
+    playHistory.push({ song, mode, uri: found.uri });
+    if (playHistory.length > 100) playHistory.shift();
+    histPos = playHistory.length - 1;
     updatePrevButton();
     showSong(song, mode);
     setStatus("");
