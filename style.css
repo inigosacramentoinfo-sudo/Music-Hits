@@ -127,3 +127,15 @@ code {
 
 .dlg-actions { display: flex; gap: 12px; margin-top: 20px; }
 .dlg-actions .primary { flex: 1; width: auto; padding: 10px 16px; }
+
+.device-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }
+.device-row select {
+  flex: 1; min-width: 0; padding: 10px; border-radius: 10px; font-size: 16px;
+  background: var(--panel); color: inherit; border: 1px solid #333;
+}
+.device-row .icon { padding: 8px 12px; font-size: 18px; }
+
+.play-row { display: flex; gap: 12px; margin: 20px 0; }
+.play-row .play { margin: 0; flex: 1; }
+.play-row .play.prev { flex: 0 0 30%; background: var(--panel); color: var(--accent); border: 2px solid var(--accent); }
+.play-row .play.prev:disabled { opacity: .35; }

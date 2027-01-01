@@ -17,6 +17,7 @@ const KEY = {
   played: "hits.played",
   uriCache: "hits.uriCache",
   device: "hits.deviceId",
+  deviceChoice: "hits.deviceChoice",
 };
 
 // Cada modo usa su lista. Las entradas empiezan siempre por [canción, artista, año, origen].
@@ -92,7 +93,6 @@ async function login() {
     code_challenge_method: "S256",
     code_challenge: await sha256Base64Url(verifier),
     state,
-    show_dialog: "true", // fuerza la pantalla de permisos para que se concedan de nuevo
   });
   location.assign(`${AUTH_URL}?${params}`);
 }
@@ -339,21 +339,74 @@ async function resolveSong(song) {
 // ---------------------------------------------------------------------------
 // Reproducción en un dispositivo Spotify Connect (la app de Spotify del iPhone)
 // ---------------------------------------------------------------------------
-async function pickDevice() {
+async function listDevices() {
   const { devices = [] } = (await api("/me/player/devices")) || {};
-  const usable = devices.filter((d) => !d.is_restricted && d.id);
-  if (!usable.length) {
+  return devices.filter((d) => d.id && !d.is_restricted);
+}
+
+const DEVICE_ICONS = { Smartphone: "📱", Computer: "💻", Speaker: "🔊", TV: "📺", Tablet: "📱", CastAudio: "🔊", CastVideo: "📺", AVR: "🔊", Automobile: "🚗" };
+
+// Rellena el selector de dispositivo. "auto" = el iPhone (opción por defecto).
+async function refreshDeviceSelect() {
+  const select = $("device-select");
+  const chosen = store.get(KEY.deviceChoice); // { id, name } o null
+  let devices = [];
+  try {
+    devices = await listDevices();
+  } catch (err) {
+    handleError(err);
+  }
+  select.replaceChildren(new Option("📱 iPhone (automático)", "auto"));
+  for (const d of devices) {
+    select.add(new Option(`${DEVICE_ICONS[d.type] || "🎵"} ${d.name}`, d.id));
+  }
+  // Si el dispositivo elegido no está ahora en la lista, se muestra igualmente para no perderlo.
+  if (chosen && !devices.some((d) => d.id === chosen.id)) {
+    select.add(new Option(`${chosen.name} (no disponible ahora)`, chosen.id));
+  }
+  select.value = chosen ? chosen.id : "auto";
+}
+
+function saveDeviceChoice() {
+  const select = $("device-select");
+  if (select.value === "auto") {
+    store.del(KEY.deviceChoice);
+  } else {
+    const name = select.selectedOptions[0].textContent.replace(/^\S+\s/, "").replace(/ \(no disponible ahora\)$/, "");
+    store.set(KEY.deviceChoice, { id: select.value, name });
+  }
+}
+
+async function pickDevice() {
+  const devices = await listDevices();
+
+  // 1) Dispositivo elegido a mano en el selector.
+  const chosen = store.get(KEY.deviceChoice);
+  if (chosen) {
+    const device = devices.find((d) => d.id === chosen.id);
+    if (device) return device;
     throw new Error(
-      "No encuentro ningún dispositivo. Abre la app de Spotify en el iPhone, " +
-        "reproduce cualquier canción un momento y vuelve aquí."
+      `«${chosen.name}» no está disponible en Spotify ahora mismo. Enciéndelo o abre Spotify en él, ` +
+        "o elige otro dispositivo (o «iPhone (automático)») en el selector."
+    );
+  }
+
+  // 2) Por defecto, el iPhone: nunca ordenadores, Alexa, altavoces ni teles. Si el iPhone está
+  //    conectado a un Bluetooth, Spotify lo sigue viendo como el móvil y suena por el Bluetooth.
+  const phones = devices.filter((d) => d.type === "Smartphone");
+  if (!phones.length) {
+    const others = devices.map((d) => d.name).join(", ");
+    throw new Error(
+      "No encuentro el iPhone en Spotify. Abre la app de Spotify en el iPhone, " +
+        "reproduce cualquier canción un momento y vuelve aquí." +
+        (others ? ` (Solo veo: ${others}.)` : "")
     );
   }
   const remembered = store.get(KEY.device);
   const device =
-    usable.find((d) => d.is_active) ||
-    usable.find((d) => d.id === remembered) ||
-    usable.find((d) => d.type === "Smartphone") ||
-    usable[0];
+    phones.find((d) => d.id === remembered) || // el mismo móvil de la última vez
+    phones.find((d) => d.is_active) ||
+    phones[0];
   store.set(KEY.device, device.id);
   return device;
 }
@@ -423,6 +476,27 @@ function updatePoolInfo() {
 
 let playSeq = 0;
 
+// Historial de lo que ha sonado en esta sesión, para el botón «Anterior».
+const history = []; // { song, mode, uri }
+let histPos = -1;
+
+function updatePrevButton() {
+  $("btn-prev").disabled = histPos <= 0;
+}
+
+async function prevSong() {
+  if (histPos <= 0) return;
+  const seq = ++playSeq;
+  const entry = history[histPos - 1];
+  setStatus("Volviendo a la anterior…");
+  await playUri(entry.uri);
+  if (seq !== playSeq) return;
+  histPos--;
+  showSong(entry.song, entry.mode);
+  setStatus("");
+  updatePrevButton();
+}
+
 async function nextSong() {
   const seq = ++playSeq; // si se vuelve a pulsar, esta petición se abandona
   setStatus("Buscando canción…");
@@ -456,6 +530,10 @@ async function nextSong() {
 
     played.add(playedKey(mode, song));
     store.set(KEY.played, [...played]);
+    history.push({ song, mode, uri: found.uri });
+    if (history.length > 100) history.shift();
+    histPos = history.length - 1;
+    updatePrevButton();
     showSong(song, mode);
     setStatus("");
     updatePoolInfo();
@@ -486,7 +564,10 @@ function showView() {
   const loggedIn = !!store.get(KEY.token);
   $("view-login").hidden = loggedIn;
   $("view-game").hidden = !loggedIn;
-  if (loggedIn) renderPrefs();
+  if (loggedIn) {
+    renderPrefs();
+    refreshDeviceSelect();
+  }
 }
 
 function renderPrefs() {
@@ -534,11 +615,17 @@ function bindEvents() {
   $("btn-settings").addEventListener("click", openSettings);
 
   $("btn-save").addEventListener("click", () => {
-    store.set(KEY.clientId, $("client-id").value.trim());
+    const cid = $("client-id").value.trim();
+    if (cid !== store.get(KEY.clientId)) {
+      store.del(KEY.token); // un Client ID distinto necesita iniciar sesión de nuevo
+      showView();
+    }
+    store.set(KEY.clientId, cid);
   });
   $("btn-logout").addEventListener("click", () => {
     store.del(KEY.token);
     store.del(KEY.device);
+    store.del(KEY.deviceChoice);
     $("dlg-settings").close();
     showView();
   });
@@ -555,6 +642,12 @@ function bindEvents() {
   });
 
   $("btn-play").addEventListener("click", () => nextSong().catch(handleError));
+  $("btn-prev").addEventListener("click", () => prevSong().catch(handleError));
+  $("device-select").addEventListener("change", saveDeviceChoice);
+  $("btn-devices").addEventListener("click", () => {
+    setStatus("");
+    refreshDeviceSelect();
+  });
 
   $("btn-pause").addEventListener("click", () => {
     playSeq++;
@@ -575,9 +668,46 @@ function bindEvents() {
   });
 }
 
+// Un enlace como ".../?cid=XXXX" guarda ese Client ID, para compartir la app sin que nadie lo escriba.
+function clientIdFromLink() {
+  const params = new URLSearchParams(location.search);
+  const cid = params.get("cid");
+  if (!cid) return;
+  if (/^[0-9a-f]{32}$/i.test(cid.trim())) {
+    if (store.get(KEY.clientId) !== cid.trim()) store.del(KEY.token); // otra app: sesión nueva
+    store.set(KEY.clientId, cid.trim());
+  }
+  params.delete("cid");
+  const rest = params.toString();
+  history.replaceState(null, "", REDIRECT_URI + (rest ? `?${rest}` : ""));
+}
+
+function shareLink() {
+  const cid = store.get(KEY.clientId);
+  return cid ? `${REDIRECT_URI}?cid=${encodeURIComponent(cid)}` : "";
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const label = button.textContent;
+    button.textContent = "¡Copiado!";
+    setTimeout(() => (button.textContent = label), 1500);
+  } catch {
+    prompt("Copia este texto:", text);
+  }
+}
+
 async function init() {
+  clientIdFromLink();
   $("redirect-uri").textContent = REDIRECT_URI;
   bindEvents();
+  $("btn-copy-redirect").addEventListener("click", (e) => copyText(REDIRECT_URI, e.currentTarget));
+  $("btn-copy-share").addEventListener("click", (e) => {
+    const link = shareLink();
+    if (link) copyText(link, e.currentTarget);
+    else setStatus("Guarda primero un Client ID.", true);
+  });
   try {
     await handleRedirect();
   } catch (err) {

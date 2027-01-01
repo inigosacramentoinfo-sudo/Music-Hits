@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#121212">
   <title>¿Qué año es?</title>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <main>
@@ -41,7 +41,16 @@
       </div>
       <p id="pool-info" class="muted"></p>
 
-      <button id="btn-play" class="play">▶︎ Nueva canción</button>
+      <div class="device-row">
+        <label for="device-select" class="muted small">Sonar en</label>
+        <select id="device-select"><option value="auto">📱 iPhone (automático)</option></select>
+        <button id="btn-devices" class="icon" title="Actualizar dispositivos" aria-label="Actualizar dispositivos">↻</button>
+      </div>
+
+      <div class="play-row">
+        <button id="btn-prev" class="play prev" disabled aria-label="Canción anterior">⏮</button>
+        <button id="btn-play" class="play">▶︎ Nueva canción</button>
+      </div>
 
       <div id="card" class="card" hidden>
         <div id="card-playing" class="playing">🎶 Sonando…</div>
@@ -66,12 +75,18 @@
     <!-- Configuración -->
     <dialog id="dlg-settings">
       <form method="dialog">
-        <h2>Configuración <span class="muted small">(versión 5)</span></h2>
+        <h2>Configuración <span class="muted small">(versión 10)</span></h2>
         <label>Client ID de tu app de Spotify
           <input id="client-id" type="text" autocomplete="off" spellcheck="false">
         </label>
-        <p class="muted small">Redirect URI que debes registrar en el Dashboard de Spotify:</p>
+        <p class="muted small">Redirect URI que debe estar registrada en la app de Spotify de ese Client ID:</p>
         <code id="redirect-uri"></code>
+        <div class="dlg-actions">
+          <button id="btn-copy-redirect" type="button" class="secondary">Copiar Redirect URI</button>
+          <button id="btn-copy-share" type="button" class="secondary">Copiar enlace para compartir</button>
+        </div>
+        <p class="muted small">El enlace para compartir lleva tu Client ID: quien lo abra solo tendrá que iniciar sesión en Spotify
+          (antes añádelo en «User Management» de tu app, máximo 5 personas).</p>
         <p id="granted-scopes" class="muted small"></p>
         <div class="dlg-actions">
           <button id="btn-logout" type="button" class="secondary">Desconectar</button>
@@ -81,8 +96,8 @@
     </dialog>
   </main>
 
-  <script src="songs.js?v=5"></script>
-  <script src="movies.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="songs.js?v=10"></script>
+  <script src="movies.js?v=10"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
