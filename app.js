@@ -214,14 +214,6 @@ async function api(path, { method = "GET", body, retried = false } = {}) {
   if (!res.ok) {
     const detail = data?.error?.message || text.slice(0, 200) || `Error ${res.status}`;
     const endpoint = `${method} ${path.split("?")[0]}`;
-    if (res.status === 403 && /scope/i.test(detail)) {
-      // El token no tiene los permisos: hay que volver a conectar.
-      store.del(KEY.token);
-      throw new NotLoggedIn(
-        `Spotify rechazó ${endpoint} por falta de permisos (${detail}). ` +
-          "Pulsa «Conectar con Spotify» y acepta los permisos."
-      );
-    }
     const err = new Error(`Spotify (${endpoint}, ${res.status}): ${detail}`);
     err.status = res.status;
     err.reason = data?.error?.reason;
@@ -301,9 +293,21 @@ function pickBest(tracks, song) {
   return best;
 }
 
+// "market=from_token" necesita leer el país de la cuenta, y Spotify lo rechaza
+// con "Insufficient client scope". Se usa el catálogo de España directamente.
+const MARKET = "ES";
+
 async function searchTracks(q) {
-  const params = new URLSearchParams({ q, type: "track", limit: "10", market: "from_token" });
-  const data = await api(`/search?${params}`);
+  const params = new URLSearchParams({ q, type: "track", limit: "10", market: MARKET });
+  let data;
+  try {
+    data = await api(`/search?${params}`);
+  } catch (err) {
+    if (err.status !== 403) throw err;
+    // Plan B: repetir la búsqueda sin "market".
+    params.delete("market");
+    data = await api(`/search?${params}`);
+  }
   return data?.tracks?.items || [];
 }
 
