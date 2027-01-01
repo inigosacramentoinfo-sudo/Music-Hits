@@ -245,7 +245,8 @@ const norm = (s) =>
 // Quita "(Remastered 2011)", "- Live", etc.
 const baseTitle = (t) => t.replace(/\s*[([].*?[)\]]/g, " ").split(" - ")[0].trim() || t;
 
-const mainArtist = (a) => a.split(/\s+(?:&|feat\.?|ft\.?|with|x)\s+|,/i)[0].trim();
+// "Miguel Bosé con Bimba Bosé" → "Miguel Bosé"; "Alaska y Dinarama" → "Alaska" (Spotify lo encuentra igual).
+const mainArtist = (a) => a.split(/\s+(?:&|con|y|feat\.?|ft\.?|with|x|vs\.)\s+|,/i)[0].trim();
 
 // Con \b para que "live" no descarte "Stayin' Alive".
 const UNWANTED = /\b(karaoke|tribute|cover|instrumental|made famous|originally performed|8 bit|lullaby|re recorded|live|en directo|en vivo|sped up|slowed)\b/;
