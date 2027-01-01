@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <title>¿Qué año es?</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>¿Qué año es?</h1>
+      <button id="btn-settings" class="icon" aria-label="Configuración">⚙︎</button>
+    </header>
+
+    <!-- Pantalla de conexión -->
+    <section id="view-login" hidden>
+      <p>Conecta tu cuenta de Spotify Premium para empezar.</p>
+      <button id="btn-login" class="primary">Conectar con Spotify</button>
+    </section>
+
+    <!-- Pantalla de juego -->
+    <section id="view-game" hidden>
+      <div class="filters">
+        <label>Desde
+          <input id="year-from" type="number" inputmode="numeric" min="1960" max="2025">
+        </label>
+        <label>Hasta
+          <input id="year-to" type="number" inputmode="numeric" min="1960" max="2025">
+        </label>
+      </div>
+      <div class="segmented" role="radiogroup" aria-label="Origen de la música">
+        <label><input type="radio" name="origin" value="es"><span>Española</span></label>
+        <label><input type="radio" name="origin" value="int"><span>Internacional</span></label>
+        <label><input type="radio" name="origin" value="all"><span>Ambas</span></label>
+      </div>
+      <p id="pool-info" class="muted"></p>
+
+      <button id="btn-play" class="play">▶︎ Nueva canción</button>
+
+      <div id="card" class="card" hidden>
+        <div id="card-artist" class="artist"></div>
+        <div id="card-year" class="year"></div>
+        <button id="btn-title" class="link">Mostrar título</button>
+        <div id="card-title" class="title" hidden></div>
+      </div>
+
+      <div class="controls">
+        <button id="btn-pause" class="secondary">⏸ Pausa</button>
+        <button id="btn-reset" class="secondary">↺ Reiniciar mazo</button>
+      </div>
+
+      <p id="status" class="status" role="status"></p>
+    </section>
+
+    <!-- Configuración -->
+    <dialog id="dlg-settings">
+      <form method="dialog">
+        <h2>Configuración</h2>
+        <label>Client ID de tu app de Spotify
+          <input id="client-id" type="text" autocomplete="off" spellcheck="false">
+        </label>
+        <p class="muted small">Redirect URI que debes registrar en el Dashboard de Spotify:</p>
+        <code id="redirect-uri"></code>
+        <div class="dlg-actions">
+          <button id="btn-logout" type="button" class="secondary">Desconectar</button>
+          <button id="btn-save" value="save" class="primary">Guardar</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+
+  <script src="songs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

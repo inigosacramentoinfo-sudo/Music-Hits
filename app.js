@@ -1,0 +1,532 @@
+"use strict";
+
+// ---------------------------------------------------------------------------
+// Configuración
+// ---------------------------------------------------------------------------
+const SCOPES = "user-read-playback-state user-modify-playback-state";
+const AUTH_URL = "https://accounts.spotify.com/authorize";
+const TOKEN_URL = "https://accounts.spotify.com/api/token";
+const API = "https://api.spotify.com/v1";
+
+const KEY = {
+  clientId: "hits.clientId",
+  token: "hits.token",
+  verifier: "hits.pkceVerifier",
+  state: "hits.pkceState",
+  prefs: "hits.prefs",
+  played: "hits.played",
+  uriCache: "hits.uriCache",
+  device: "hits.deviceId",
+};
+
+const MIN_YEAR = Math.min(...SONGS.map((s) => s[2]));
+const MAX_YEAR = Math.max(...SONGS.map((s) => s[2]));
+
+// La redirect URI es la propia página, sin "index.html" ni parámetros.
+const REDIRECT_URI = location.origin + location.pathname.replace(/index\.html$/, "");
+
+// ---------------------------------------------------------------------------
+// Utilidades de almacenamiento
+// ---------------------------------------------------------------------------
+const store = {
+  get(key, fallback = null) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? fallback : JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
+  },
+  del(key) {
+    localStorage.removeItem(key);
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(msg, isError = false) {
+  const el = $("status");
+  el.textContent = msg || "";
+  el.classList.toggle("error", isError);
+}
+
+// ---------------------------------------------------------------------------
+// Autenticación (Authorization Code + PKCE, sin servidor)
+// ---------------------------------------------------------------------------
+function randomString(len) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+}
+
+async function sha256Base64Url(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+async function login() {
+  const clientId = store.get(KEY.clientId);
+  if (!clientId) {
+    openSettings();
+    return;
+  }
+  const verifier = randomString(64);
+  const state = randomString(16);
+  store.set(KEY.verifier, verifier);
+  store.set(KEY.state, state);
+
+  const params = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    scope: SCOPES,
+    redirect_uri: REDIRECT_URI,
+    code_challenge_method: "S256",
+    code_challenge: await sha256Base64Url(verifier),
+    state,
+  });
+  location.assign(`${AUTH_URL}?${params}`);
+}
+
+async function requestToken(body) {
+  const res = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error_description || data.error || `Error de token (${res.status})`);
+  }
+  const previous = store.get(KEY.token) || {};
+  const token = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token || previous.refresh_token,
+    expires_at: Date.now() + data.expires_in * 1000,
+  };
+  store.set(KEY.token, token);
+  return token;
+}
+
+async function handleRedirect() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has("code") && !params.has("error")) return;
+
+  // Limpia la URL para que recargar no repita el intercambio.
+  history.replaceState(null, "", REDIRECT_URI);
+
+  if (params.has("error")) {
+    throw new Error(`Spotify rechazó el acceso: ${params.get("error")}`);
+  }
+  if (params.get("state") !== store.get(KEY.state)) {
+    throw new Error("La respuesta de Spotify no coincide con la petición. Vuelve a conectar.");
+  }
+  await requestToken({
+    grant_type: "authorization_code",
+    code: params.get("code"),
+    redirect_uri: REDIRECT_URI,
+    client_id: store.get(KEY.clientId),
+    code_verifier: store.get(KEY.verifier),
+  });
+  store.del(KEY.verifier);
+  store.del(KEY.state);
+}
+
+let refreshing = null;
+
+async function getAccessToken() {
+  const token = store.get(KEY.token);
+  if (!token) throw new NotLoggedIn();
+  if (Date.now() < token.expires_at - 60_000) return token.access_token;
+  return (await refreshToken()).access_token;
+}
+
+function refreshToken() {
+  const token = store.get(KEY.token);
+  if (!token || !token.refresh_token) return Promise.reject(new NotLoggedIn());
+  // Evita dos refrescos simultáneos si el usuario pulsa varias veces.
+  refreshing ??= requestToken({
+    grant_type: "refresh_token",
+    refresh_token: token.refresh_token,
+    client_id: store.get(KEY.clientId),
+  })
+    .catch((err) => {
+      store.del(KEY.token);
+      throw new NotLoggedIn(err.message);
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+class NotLoggedIn extends Error {
+  constructor(msg = "Sesión de Spotify caducada. Vuelve a conectar.") {
+    super(msg);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Llamadas a la Web API
+// ---------------------------------------------------------------------------
+async function api(path, { method = "GET", body, retried = false } = {}) {
+  const res = await fetch(API + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${await getAccessToken()}`,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  if (res.status === 401 && !retried) {
+    await refreshToken();
+    return api(path, { method, body, retried: true });
+  }
+  if (res.status === 429 && !retried) {
+    const wait = Number(res.headers.get("Retry-After") || 1);
+    await new Promise((r) => setTimeout(r, Math.min(wait, 10) * 1000));
+    return api(path, { method, body, retried: true });
+  }
+
+  const text = await res.text();
+  const data = text ? safeJson(text) : null;
+  if (!res.ok) {
+    const err = new Error(data?.error?.message || `Error ${res.status} de Spotify`);
+    err.status = res.status;
+    err.reason = data?.error?.reason;
+    throw err;
+  }
+  return data;
+}
+
+function safeJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Buscar la canción de la lista en Spotify
+// ---------------------------------------------------------------------------
+const norm = (s) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+// Quita "(Remastered 2011)", "- Live", etc.
+const baseTitle = (t) => t.replace(/\s*[([].*?[)\]]/g, " ").split(" - ")[0].trim() || t;
+
+const mainArtist = (a) => a.split(/\s+(?:&|feat\.?|ft\.?|with|x)\s+|,/i)[0].trim();
+
+// Con \b para que "live" no descarte "Stayin' Alive".
+const UNWANTED = /\b(karaoke|tribute|cover|instrumental|made famous|originally performed|8 bit|lullaby|re recorded|live|en directo|en vivo|sped up|slowed)\b/;
+
+function sameArtist(candidate, wanted) {
+  const a = norm(candidate);
+  const b = norm(wanted);
+  if (a === b) return true;
+  // Coincidencias parciales solo con nombres largos para evitar falsos positivos.
+  return b.length >= 4 && (a.includes(b) || (a.length >= 4 && b.includes(a)));
+}
+
+function sameTitle(candidate, wanted) {
+  const a = norm(baseTitle(candidate));
+  const b = norm(baseTitle(wanted));
+  return a === b || a.startsWith(b + " ") || b.startsWith(a + " ");
+}
+
+function pickBest(tracks, song) {
+  const [title, artist, year] = song;
+  const wantedArtist = mainArtist(artist);
+  const titleNorm = norm(title);
+
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const t of tracks) {
+    if (!t || !t.uri || t.is_playable === false) continue;
+    if (!sameTitle(t.name, title)) continue;
+    if (!t.artists.some((a) => sameArtist(a.name, wantedArtist))) continue;
+
+    const haystack = norm(`${t.name} ${t.album?.name || ""}`);
+    if (UNWANTED.test(haystack) && !UNWANTED.test(titleNorm)) continue;
+
+    const released = parseInt(t.album?.release_date, 10) || year + 30;
+    let score = Math.abs(released - year);
+    if (t.album?.album_type === "compilation") score += 5;
+    if (/remix/.test(haystack) && !/remix/.test(titleNorm)) score += 10;
+
+    if (score < bestScore) {
+      best = t;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+async function searchTracks(q) {
+  const params = new URLSearchParams({ q, type: "track", limit: "10", market: "from_token" });
+  const data = await api(`/search?${params}`);
+  return data?.tracks?.items || [];
+}
+
+const songKey = (s) => `${s[0]}|${s[1]}`;
+
+async function resolveSong(song) {
+  const cache = store.get(KEY.uriCache, {});
+  const key = songKey(song);
+  if (key in cache) return cache[key];
+
+  // Los ":" y comillas rompen la sintaxis de filtros de Spotify.
+  const clean = (s) => s.replace(/[:"]/g, " ").replace(/\s+/g, " ").trim();
+  const title = clean(baseTitle(song[0]));
+  const artist = clean(mainArtist(song[1]));
+
+  let track = pickBest(await searchTracks(`track:${title} artist:${artist}`), song);
+  if (!track) track = pickBest(await searchTracks(`${title} ${artist}`), song);
+
+  const result = track ? { uri: track.uri, name: track.name } : null;
+  cache[key] = result;
+  store.set(KEY.uriCache, cache);
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Reproducción en un dispositivo Spotify Connect (la app de Spotify del iPhone)
+// ---------------------------------------------------------------------------
+async function pickDevice() {
+  const { devices = [] } = (await api("/me/player/devices")) || {};
+  const usable = devices.filter((d) => !d.is_restricted && d.id);
+  if (!usable.length) {
+    throw new Error(
+      "No encuentro ningún dispositivo. Abre la app de Spotify en el iPhone, " +
+        "reproduce cualquier canción un momento y vuelve aquí."
+    );
+  }
+  const remembered = store.get(KEY.device);
+  const device =
+    usable.find((d) => d.is_active) ||
+    usable.find((d) => d.id === remembered) ||
+    usable.find((d) => d.type === "Smartphone") ||
+    usable[0];
+  store.set(KEY.device, device.id);
+  return device;
+}
+
+async function playUri(uri) {
+  const device = await pickDevice();
+  const body = { uris: [uri], position_ms: 0 };
+  try {
+    await api(`/me/player/play?device_id=${encodeURIComponent(device.id)}`, { method: "PUT", body });
+  } catch (err) {
+    if (err.status === 403 && err.reason === "PREMIUM_REQUIRED") {
+      throw new Error("Spotify dice que esta cuenta no es Premium.");
+    }
+    if (err.status !== 404) throw err;
+    // El dispositivo existe pero está dormido: se activa y se reintenta.
+    await api("/me/player", { method: "PUT", body: { device_ids: [device.id], play: false } });
+    await new Promise((r) => setTimeout(r, 700));
+    await api(`/me/player/play?device_id=${encodeURIComponent(device.id)}`, { method: "PUT", body });
+  }
+  return device;
+}
+
+// ---------------------------------------------------------------------------
+// Lógica del juego
+// ---------------------------------------------------------------------------
+function readPrefs() {
+  const prefs = store.get(KEY.prefs, {});
+  let from = clampYear(prefs.from ?? 1980);
+  let to = clampYear(prefs.to ?? MAX_YEAR);
+  if (from > to) [from, to] = [to, from];
+  const origin = ["es", "int", "all"].includes(prefs.origin) ? prefs.origin : "all";
+  return { from, to, origin };
+}
+
+function clampYear(y) {
+  const n = parseInt(y, 10);
+  if (Number.isNaN(n)) return MIN_YEAR;
+  return Math.min(MAX_YEAR, Math.max(MIN_YEAR, n));
+}
+
+function currentPool() {
+  const { from, to, origin } = readPrefs();
+  const cache = store.get(KEY.uriCache, {});
+  return SONGS.filter(
+    (s) =>
+      s[2] >= from &&
+      s[2] <= to &&
+      (origin === "all" || s[3] === origin) &&
+      cache[songKey(s)] !== null // descarta las que ya sabemos que no están en Spotify
+  );
+}
+
+function updatePoolInfo() {
+  const pool = currentPool();
+  const played = new Set(store.get(KEY.played, []));
+  const left = pool.filter((s) => !played.has(songKey(s))).length;
+  $("pool-info").textContent = pool.length
+    ? `${pool.length} éxitos en la selección · quedan ${left} sin sonar`
+    : "No hay canciones con esta configuración.";
+}
+
+let playSeq = 0;
+
+async function nextSong() {
+  const seq = ++playSeq; // si se vuelve a pulsar, esta petición se abandona
+  setStatus("Buscando canción…");
+
+  const pool = currentPool();
+  if (!pool.length) {
+    setStatus("No hay canciones con esta configuración. Amplía los años u origen.", true);
+    return;
+  }
+
+  let played = new Set(store.get(KEY.played, []));
+  let candidates = pool.filter((s) => !played.has(songKey(s)));
+  if (!candidates.length) {
+    // Mazo agotado: se vuelve a barajar esta selección.
+    pool.forEach((s) => played.delete(songKey(s)));
+    candidates = pool.slice();
+    setStatus("Ya sonaron todas, se vuelve a barajar…");
+  }
+
+  for (let attempt = 0; attempt < 8 && candidates.length; attempt++) {
+    const idx = Math.floor(Math.random() * candidates.length);
+    const song = candidates.splice(idx, 1)[0];
+
+    const found = await resolveSong(song);
+    if (seq !== playSeq) return;
+    if (!found) continue; // no está en Spotify: se prueba otra
+
+    await playUri(found.uri);
+    if (seq !== playSeq) return;
+
+    played.add(songKey(song));
+    store.set(KEY.played, [...played]);
+    showSong(song);
+    setStatus("");
+    updatePoolInfo();
+    return;
+  }
+  updatePoolInfo();
+  setStatus("No he encontrado canciones reproducibles. Vuelve a intentarlo.", true);
+}
+
+function showSong([title, artist, year]) {
+  $("card").hidden = false;
+  $("card-artist").textContent = artist;
+  $("card-year").textContent = year;
+  $("card-title").textContent = title;
+  $("card-title").hidden = true;
+  $("btn-title").hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// Interfaz
+// ---------------------------------------------------------------------------
+function showView() {
+  const loggedIn = !!store.get(KEY.token);
+  $("view-login").hidden = loggedIn;
+  $("view-game").hidden = !loggedIn;
+  if (loggedIn) renderPrefs();
+}
+
+function renderPrefs() {
+  const { from, to, origin } = readPrefs();
+  $("year-from").value = from;
+  $("year-to").value = to;
+  for (const input of document.querySelectorAll('input[name="origin"]')) {
+    input.checked = input.value === origin;
+  }
+  $("year-from").min = $("year-to").min = MIN_YEAR;
+  $("year-from").max = $("year-to").max = MAX_YEAR;
+  updatePoolInfo();
+}
+
+function savePrefs() {
+  const origin = document.querySelector('input[name="origin"]:checked')?.value || "all";
+  store.set(KEY.prefs, { from: $("year-from").value, to: $("year-to").value, origin });
+  renderPrefs();
+}
+
+function openSettings() {
+  $("client-id").value = store.get(KEY.clientId) || "";
+  $("dlg-settings").showModal();
+}
+
+function handleError(err) {
+  console.error(err);
+  if (err instanceof NotLoggedIn) {
+    store.del(KEY.token);
+    showView();
+  }
+  setStatus(err.message || String(err), true);
+}
+
+function bindEvents() {
+  $("btn-login").addEventListener("click", () => login().catch(handleError));
+  $("btn-settings").addEventListener("click", openSettings);
+
+  $("btn-save").addEventListener("click", () => {
+    store.set(KEY.clientId, $("client-id").value.trim());
+  });
+  $("btn-logout").addEventListener("click", () => {
+    store.del(KEY.token);
+    store.del(KEY.device);
+    $("dlg-settings").close();
+    showView();
+  });
+
+  $("year-from").addEventListener("change", savePrefs);
+  $("year-to").addEventListener("change", savePrefs);
+  for (const input of document.querySelectorAll('input[name="origin"]')) {
+    input.addEventListener("change", savePrefs);
+  }
+
+  $("btn-play").addEventListener("click", () => nextSong().catch(handleError));
+
+  $("btn-pause").addEventListener("click", () => {
+    playSeq++;
+    api("/me/player/pause", { method: "PUT" })
+      .then(() => setStatus("Pausado"))
+      .catch((err) => (err.status === 403 ? setStatus("") : handleError(err)));
+  });
+
+  $("btn-reset").addEventListener("click", () => {
+    store.del(KEY.played);
+    updatePoolInfo();
+    setStatus("Mazo reiniciado.");
+  });
+
+  $("btn-title").addEventListener("click", () => {
+    $("card-title").hidden = false;
+    $("btn-title").hidden = true;
+  });
+}
+
+async function init() {
+  $("redirect-uri").textContent = REDIRECT_URI;
+  bindEvents();
+  try {
+    await handleRedirect();
+  } catch (err) {
+    handleError(err);
+  }
+  showView();
+  if (!store.get(KEY.clientId)) openSettings();
+}
+
+init();
