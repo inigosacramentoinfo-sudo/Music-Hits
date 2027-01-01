@@ -318,6 +318,26 @@ async function searchTracks(q) {
 
 const songKey = (s) => `${s[0]}|${s[1]}`;
 
+// La carátula mediana (unos 300 px) que muestra Spotify; si no hay, la primera disponible.
+function coverOf(track) {
+  const images = track?.album?.images || [];
+  return (images.find((i) => i.width && i.width <= 320 && i.width >= 200) || images[0])?.url || "";
+}
+
+// Las canciones guardadas en versiones anteriores no tienen carátula: se pide a Spotify y se guarda.
+async function coverFor(song, found) {
+  if (found.image) return found.image;
+  const id = found.uri.split(":").pop();
+  const track = await api(`/tracks/${id}`);
+  found.image = coverOf(track);
+  const cache = store.get(KEY.uriCache, {});
+  if (cache[songKey(song)]) {
+    cache[songKey(song)].image = found.image;
+    store.set(KEY.uriCache, cache);
+  }
+  return found.image;
+}
+
 async function resolveSong(song) {
   const cache = store.get(KEY.uriCache, {});
   const key = songKey(song);
@@ -331,7 +351,7 @@ async function resolveSong(song) {
   let track = pickBest(await searchTracks(`track:${title} artist:${artist}`), song);
   if (!track) track = pickBest(await searchTracks(`${title} ${artist}`), song);
 
-  const result = track ? { uri: track.uri, name: track.name } : null;
+  const result = track ? { uri: track.uri, name: track.name, image: coverOf(track) } : null;
   cache[key] = result;
   store.set(KEY.uriCache, cache);
   return result;
@@ -508,7 +528,7 @@ async function prevSong() {
   await playUri(entry.uri);
   if (seq !== playSeq) return;
   histPos--;
-  showSong(entry.song, entry.mode);
+  showSong(entry.song, entry.mode, entry.found);
   setStatus("");
   updatePrevButton();
 }
@@ -546,11 +566,11 @@ async function nextSong() {
 
     played.add(playedKey(mode, song));
     store.set(KEY.played, [...played]);
-    playHistory.push({ song, mode, uri: found.uri });
+    playHistory.push({ song, mode, uri: found.uri, found });
     if (playHistory.length > 100) playHistory.shift();
     histPos = playHistory.length - 1;
     updatePrevButton();
-    showSong(song, mode);
+    showSong(song, mode, found);
     setStatus("");
     updatePoolInfo();
     return;
@@ -560,7 +580,23 @@ async function nextSong() {
 }
 
 // La respuesta empieza oculta; "Mostrar respuesta" enseña artista (o película) y año.
-function showSong([title, artist, year, , film], mode) {
+function showSong(song, mode, found) {
+  const [title, artist, year, , film] = song;
+  const cover = $("card-cover");
+  cover.hidden = true;
+  cover.removeAttribute("src");
+  if (found) {
+    // Se carga ya (oculta) para que aparezca al instante al pulsar «Mostrar respuesta».
+    coverFor(song, found)
+      .then((url) => {
+        if (url && $("card-artist").dataset.key === songKey(song)) {
+          cover.src = url;
+          cover.hidden = false;
+        }
+      })
+      .catch(() => {}); // sin carátula no pasa nada
+  }
+  $("card-artist").dataset.key = songKey(song);
   const isMovie = mode === "movies";
   $("card").hidden = false;
   $("card-answer").hidden = true;

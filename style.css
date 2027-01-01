@@ -139,3 +139,9 @@ code {
 .play-row .play { margin: 0; flex: 1; }
 .play-row .play.prev { flex: 0 0 30%; background: var(--panel); color: var(--accent); border: 2px solid var(--accent); }
 .play-row .play.prev:disabled { opacity: .35; }
+.open-spotify { display: block; margin: 8px auto 0; }
+.cover {
+  display: block; width: 70%; max-width: 260px; aspect-ratio: 1; object-fit: cover;
+  margin: 4px auto 14px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5);
+}
+.cover[hidden] { display: none; }
