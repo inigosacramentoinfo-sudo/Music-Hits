@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#121212">
   <title>¿Qué año es?</title>
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <main>
@@ -71,11 +71,12 @@
 
     <!-- Fuera de las secciones para que se vea también en la pantalla de conexión -->
     <p id="status" class="status" role="status"></p>
+    <button id="btn-open-spotify" class="secondary open-spotify" hidden>🎧 Abrir Spotify</button>
 
     <!-- Configuración -->
     <dialog id="dlg-settings">
       <form method="dialog">
-        <h2>Configuración <span class="muted small">(versión 11)</span></h2>
+        <h2>Configuración <span class="muted small">(versión 12)</span></h2>
         <label>Client ID de tu app de Spotify
           <input id="client-id" type="text" autocomplete="off" spellcheck="false">
         </label>
@@ -96,8 +97,8 @@
     </dialog>
   </main>
 
-  <script src="songs.js?v=11"></script>
-  <script src="movies.js?v=11"></script>
-  <script src="app.js?v=11"></script>
+  <script src="songs.js?v=12"></script>
+  <script src="movies.js?v=12"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

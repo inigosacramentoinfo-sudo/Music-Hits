@@ -52,6 +52,7 @@ const store = {
 const $ = (id) => document.getElementById(id);
 
 function setStatus(msg, isError = false) {
+  if (!isError && $("btn-open-spotify")) $("btn-open-spotify").hidden = true;
   const el = $("status");
   el.textContent = msg || "";
   el.classList.toggle("error", isError);
@@ -385,7 +386,7 @@ async function pickDevice() {
   if (chosen) {
     const device = devices.find((d) => d.id === chosen.id);
     if (device) return device;
-    throw new Error(
+    throw new DeviceMissing(
       `«${chosen.name}» no está disponible en Spotify ahora mismo. Enciéndelo o abre Spotify en él, ` +
         "o elige otro dispositivo (o «iPhone (automático)») en el selector."
     );
@@ -393,13 +394,20 @@ async function pickDevice() {
 
   // 2) Por defecto, el iPhone: nunca ordenadores, Alexa, altavoces ni teles. Si el iPhone está
   //    conectado a un Bluetooth, Spotify lo sigue viendo como el móvil y suena por el Bluetooth.
-  const phones = devices.filter((d) => d.type === "Smartphone");
+  //    iOS duerme Spotify en segundo plano y el móvil tarda en reaparecer: se reintenta un par de veces.
+  let list = devices;
+  let phones = findPhones(list);
+  for (let retry = 0; !phones.length && retry < 2; retry++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    list = await listDevices();
+    phones = findPhones(list);
+  }
   if (!phones.length) {
-    const others = devices.map((d) => d.name).join(", ");
-    throw new Error(
-      "No encuentro el iPhone en Spotify. Abre la app de Spotify en el iPhone, " +
-        "reproduce cualquier canción un momento y vuelve aquí." +
-        (others ? ` (Solo veo: ${others}.)` : "")
+    const others = list.map((d) => `${d.name} (${d.type})`).join(", ");
+    throw new DeviceMissing(
+      "No encuentro el iPhone en Spotify: la app de Spotify del iPhone está dormida o cerrada. " +
+        "Pulsa «Abrir Spotify», pon cualquier canción un segundo y vuelve aquí." +
+        (others ? ` (Ahora solo veo: ${others}.)` : "")
     );
   }
   const remembered = store.get(KEY.device);
@@ -409,6 +417,14 @@ async function pickDevice() {
     phones[0];
   store.set(KEY.device, device.id);
   return device;
+}
+
+class DeviceMissing extends Error {}
+
+function findPhones(devices) {
+  return devices.filter(
+    (d) => d.type === "Smartphone" || d.type === "Tablet" || /iphone|ipad|m[oó]vil/i.test(d.name)
+  );
 }
 
 async function playUri(uri) {
@@ -608,6 +624,7 @@ function handleError(err) {
     showView();
   }
   setStatus(err.message || String(err), true);
+  $("btn-open-spotify").hidden = !(err instanceof DeviceMissing);
 }
 
 function bindEvents() {
@@ -642,6 +659,9 @@ function bindEvents() {
   });
 
   $("btn-play").addEventListener("click", () => nextSong().catch(handleError));
+  $("btn-open-spotify").addEventListener("click", () => {
+    location.href = "spotify:"; // abre la app de Spotify; al volver, pulsa ↻ o «Nueva canción»
+  });
   $("btn-prev").addEventListener("click", () => prevSong().catch(handleError));
   $("device-select").addEventListener("change", saveDeviceChoice);
   $("btn-devices").addEventListener("click", () => {
