@@ -19,8 +19,11 @@ const KEY = {
   device: "hits.deviceId",
 };
 
-const MIN_YEAR = Math.min(...SONGS.map((s) => s[2]));
-const MAX_YEAR = Math.max(...SONGS.map((s) => s[2]));
+// Cada modo usa su lista. Las entradas empiezan siempre por [canción, artista, año, origen].
+const SOURCES = { music: SONGS, movies: MOVIES };
+const ALL_YEARS = [...SONGS, ...MOVIES].map((s) => s[2]);
+const MIN_YEAR = Math.min(...ALL_YEARS);
+const MAX_YEAR = Math.max(...ALL_YEARS);
 
 // La redirect URI es la propia página, sin "index.html" ni parámetros.
 const REDIRECT_URI = location.origin + location.pathname.replace(/index\.html$/, "");
@@ -382,8 +385,12 @@ function readPrefs() {
   let to = clampYear(prefs.to ?? MAX_YEAR);
   if (from > to) [from, to] = [to, from];
   const origin = ["es", "int", "all"].includes(prefs.origin) ? prefs.origin : "all";
-  return { from, to, origin };
+  const mode = prefs.mode === "movies" ? "movies" : "music";
+  return { from, to, origin, mode };
 }
+
+// Lo que ya ha sonado se guarda por modo, para que cada mazo sea independiente.
+const playedKey = (mode, s) => `${mode}:${songKey(s)}`;
 
 function clampYear(y) {
   const n = parseInt(y, 10);
@@ -392,9 +399,9 @@ function clampYear(y) {
 }
 
 function currentPool() {
-  const { from, to, origin } = readPrefs();
+  const { from, to, origin, mode } = readPrefs();
   const cache = store.get(KEY.uriCache, {});
-  return SONGS.filter(
+  return SOURCES[mode].filter(
     (s) =>
       s[2] >= from &&
       s[2] <= to &&
@@ -404,11 +411,13 @@ function currentPool() {
 }
 
 function updatePoolInfo() {
+  const { mode } = readPrefs();
   const pool = currentPool();
   const played = new Set(store.get(KEY.played, []));
-  const left = pool.filter((s) => !played.has(songKey(s))).length;
+  const left = pool.filter((s) => !played.has(playedKey(mode, s))).length;
+  const what = mode === "movies" ? "canciones de película" : "éxitos";
   $("pool-info").textContent = pool.length
-    ? `${pool.length} éxitos en la selección · quedan ${left} sin sonar`
+    ? `${pool.length} ${what} en la selección · quedan ${left} sin sonar`
     : "No hay canciones con esta configuración.";
 }
 
@@ -418,6 +427,7 @@ async function nextSong() {
   const seq = ++playSeq; // si se vuelve a pulsar, esta petición se abandona
   setStatus("Buscando canción…");
 
+  const { mode } = readPrefs();
   const pool = currentPool();
   if (!pool.length) {
     setStatus("No hay canciones con esta configuración. Amplía los años u origen.", true);
@@ -425,10 +435,10 @@ async function nextSong() {
   }
 
   let played = new Set(store.get(KEY.played, []));
-  let candidates = pool.filter((s) => !played.has(songKey(s)));
+  let candidates = pool.filter((s) => !played.has(playedKey(mode, s)));
   if (!candidates.length) {
     // Mazo agotado: se vuelve a barajar esta selección.
-    pool.forEach((s) => played.delete(songKey(s)));
+    pool.forEach((s) => played.delete(playedKey(mode, s)));
     candidates = pool.slice();
     setStatus("Ya sonaron todas, se vuelve a barajar…");
   }
@@ -444,9 +454,9 @@ async function nextSong() {
     await playUri(found.uri);
     if (seq !== playSeq) return;
 
-    played.add(songKey(song));
+    played.add(playedKey(mode, song));
     store.set(KEY.played, [...played]);
-    showSong(song);
+    showSong(song, mode);
     setStatus("");
     updatePoolInfo();
     return;
@@ -455,13 +465,18 @@ async function nextSong() {
   setStatus("No he encontrado canciones reproducibles. Vuelve a intentarlo.", true);
 }
 
-function showSong([title, artist, year]) {
+// La respuesta empieza oculta; "Mostrar respuesta" enseña artista (o película) y año.
+function showSong([title, artist, year, , film], mode) {
+  const isMovie = mode === "movies";
   $("card").hidden = false;
-  $("card-artist").textContent = artist;
+  $("card-answer").hidden = true;
+  $("btn-reveal").hidden = false;
+  $("card-artist").textContent = isMovie ? film : artist;
   $("card-year").textContent = year;
-  $("card-title").textContent = title;
+  $("card-title").textContent = isMovie ? `«${title}» · ${artist}` : title;
   $("card-title").hidden = true;
   $("btn-title").hidden = false;
+  $("btn-title").textContent = isMovie ? "Mostrar canción" : "Mostrar título";
 }
 
 // ---------------------------------------------------------------------------
@@ -475,11 +490,14 @@ function showView() {
 }
 
 function renderPrefs() {
-  const { from, to, origin } = readPrefs();
+  const { from, to, origin, mode } = readPrefs();
   $("year-from").value = from;
   $("year-to").value = to;
   for (const input of document.querySelectorAll('input[name="origin"]')) {
     input.checked = input.value === origin;
+  }
+  for (const input of document.querySelectorAll('input[name="mode"]')) {
+    input.checked = input.value === mode;
   }
   $("year-from").min = $("year-to").min = MIN_YEAR;
   $("year-from").max = $("year-to").max = MAX_YEAR;
@@ -488,7 +506,8 @@ function renderPrefs() {
 
 function savePrefs() {
   const origin = document.querySelector('input[name="origin"]:checked')?.value || "all";
-  store.set(KEY.prefs, { from: $("year-from").value, to: $("year-to").value, origin });
+  const mode = document.querySelector('input[name="mode"]:checked')?.value || "music";
+  store.set(KEY.prefs, { from: $("year-from").value, to: $("year-to").value, origin, mode });
   renderPrefs();
 }
 
@@ -526,9 +545,14 @@ function bindEvents() {
 
   $("year-from").addEventListener("change", savePrefs);
   $("year-to").addEventListener("change", savePrefs);
-  for (const input of document.querySelectorAll('input[name="origin"]')) {
+  for (const input of document.querySelectorAll('input[name="origin"], input[name="mode"]')) {
     input.addEventListener("change", savePrefs);
   }
+
+  $("btn-reveal").addEventListener("click", () => {
+    $("card-answer").hidden = false;
+    $("btn-reveal").hidden = true;
+  });
 
   $("btn-play").addEventListener("click", () => nextSong().catch(handleError));
 

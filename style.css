@@ -93,6 +93,8 @@ input[type="number"], input[type="text"] {
   text-align: center;
 }
 
+.playing { font-size: 1.3rem; color: var(--muted); margin-bottom: 16px; }
+.segmented + .filters { margin-top: 12px; }
 .artist { font-size: 1.5rem; font-weight: 700; }
 .year { font-size: 4rem; font-weight: 800; color: var(--accent); line-height: 1.1; margin: 8px 0; }
 .title { font-size: 1.1rem; color: var(--muted); }
