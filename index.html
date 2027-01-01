@@ -50,9 +50,10 @@
         <button id="btn-pause" class="secondary">⏸ Pausa</button>
         <button id="btn-reset" class="secondary">↺ Reiniciar mazo</button>
       </div>
-
-      <p id="status" class="status" role="status"></p>
     </section>
+
+    <!-- Fuera de las secciones para que se vea también en la pantalla de conexión -->
+    <p id="status" class="status" role="status"></p>
 
     <!-- Configuración -->
     <dialog id="dlg-settings">
@@ -63,6 +64,7 @@
         </label>
         <p class="muted small">Redirect URI que debes registrar en el Dashboard de Spotify:</p>
         <code id="redirect-uri"></code>
+        <p id="granted-scopes" class="muted small"></p>
         <div class="dlg-actions">
           <button id="btn-logout" type="button" class="secondary">Desconectar</button>
           <button id="btn-save" value="save" class="primary">Guardar</button>

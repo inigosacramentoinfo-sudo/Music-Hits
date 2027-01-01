@@ -89,6 +89,7 @@ async function login() {
     code_challenge_method: "S256",
     code_challenge: await sha256Base64Url(verifier),
     state,
+    show_dialog: "true", // fuerza la pantalla de permisos para que se concedan de nuevo
   });
   location.assign(`${AUTH_URL}?${params}`);
 }
@@ -108,6 +109,7 @@ async function requestToken(body) {
     access_token: data.access_token,
     refresh_token: data.refresh_token || previous.refresh_token,
     expires_at: Date.now() + data.expires_in * 1000,
+    scope: data.scope ?? previous.scope ?? "",
   };
   store.set(KEY.token, token);
   return token;
@@ -135,6 +137,19 @@ async function handleRedirect() {
   });
   store.del(KEY.verifier);
   store.del(KEY.state);
+
+  const missing = missingScopes();
+  if (missing.length) {
+    throw new Error(
+      `Spotify no ha concedido estos permisos: ${missing.join(", ")}. ` +
+        `Permisos recibidos: "${store.get(KEY.token)?.scope || "ninguno"}".`
+    );
+  }
+}
+
+function missingScopes() {
+  const granted = (store.get(KEY.token)?.scope || "").split(/\s+/);
+  return SCOPES.split(" ").filter((s) => !granted.includes(s));
 }
 
 let refreshing = null;
@@ -197,7 +212,17 @@ async function api(path, { method = "GET", body, retried = false } = {}) {
   const text = await res.text();
   const data = text ? safeJson(text) : null;
   if (!res.ok) {
-    const err = new Error(data?.error?.message || `Error ${res.status} de Spotify`);
+    const detail = data?.error?.message || text.slice(0, 200) || `Error ${res.status}`;
+    const endpoint = `${method} ${path.split("?")[0]}`;
+    if (res.status === 403 && /scope/i.test(detail)) {
+      // El token no tiene los permisos: hay que volver a conectar.
+      store.del(KEY.token);
+      throw new NotLoggedIn(
+        `Spotify rechazó ${endpoint} por falta de permisos (${detail}). ` +
+          "Pulsa «Conectar con Spotify» y acepta los permisos."
+      );
+    }
+    const err = new Error(`Spotify (${endpoint}, ${res.status}): ${detail}`);
     err.status = res.status;
     err.reason = data?.error?.reason;
     throw err;
@@ -464,6 +489,10 @@ function savePrefs() {
 
 function openSettings() {
   $("client-id").value = store.get(KEY.clientId) || "";
+  const token = store.get(KEY.token);
+  $("granted-scopes").textContent = token
+    ? `Permisos concedidos: ${token.scope || "(Spotify no los indicó)"}`
+    : "No conectado.";
   $("dlg-settings").showModal();
 }
 
